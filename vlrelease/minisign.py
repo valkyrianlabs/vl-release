@@ -15,7 +15,8 @@ Formats (integers little-endian, binary blobs base64 on one line):
                          | (key_id[8] | ed25519_secret[64] | checksum[32]) XOR stream[104] )
                  kdf "Sc": stream = scrypt(password, salt) with libsodium's parameters for
                  opslimit/memlimit (crypto_pwhash_scryptsalsa208sha256); kdf 0x0000: no
-                 password (`minisign -G -W`), the stream is all zeros.
+                 password (`minisign -G -W`), the stream is all zeros and the stock tool
+                 leaves the checksum zeroed.
                  ed25519_secret = seed[32] | public[32];
                  checksum = BLAKE2b-256("Ed" | key_id | ed25519_secret)
 
@@ -282,7 +283,10 @@ def parse_secret_key(text: str, password: str | None) -> SecretKey:
         raise MinisignError(f"unsupported secret key encryption {kdf!r} (only scrypt, \"Sc\", or none)")
     try:
         key_id, secret, checksum = bytes(plain[:8]), bytes(plain[8:72]), bytes(plain[72:])
-        if not hmac.compare_digest(checksum, _secret_checksum(key_id, secret)):
+        # `minisign -G -W` (0.11) leaves a passwordless key's checksum zeroed and does not check it;
+        # the public-half check below still catches a corrupted key.
+        unchecked = kdf == KDF_NONE and checksum == bytes(CHECKSUM_BYTES)
+        if not unchecked and not hmac.compare_digest(checksum, _secret_checksum(key_id, secret)):
             if kdf == KDF_SCRYPT:
                 raise MinisignError("wrong password for the secret key (or the key is corrupted)")
             raise MinisignError("the secret key is corrupted (checksum mismatch)")
