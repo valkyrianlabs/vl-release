@@ -9,9 +9,10 @@ ordering. Release semantics live in `vlr` commands. A release job looks like thi
 - run: vlr build-deb && vlr source-archive && vlr homebrew formula
 - run: vlr build-npm                               # npm packages: the tarballs that get published
 - run: vlr checksums && vlr validate-artifacts
+- run: vlr sign                                   # with [signing]: its own job in the `release` environment
 - run: vlr publish-deb --require-enabled          # verifies the APT index by sha256
 - run: vlr publish-npm --require-enabled          # verifies every registry by dist.integrity
-- run: vlr github-release
+- run: vlr github-release                         # with [signing]: verifies SHA256SUMS.minisig first
 - run: vlr homebrew publish --tap-dir homebrew-tap
 - run: vlr finalize --record release/meta/prepare.json
 ```
@@ -54,9 +55,66 @@ deterministic) and pass `--record` from the build job's artifact.
 | `NEXUS_APT_REPO` | org variable | Nexus APT hosted repository upload URL |
 | `RELEASE_PUBLISH_MODE` | repo variable | `nexus` to publish (default `disabled`) |
 | `HOMEBREW_TAP_TOKEN` | secret | push access to `valkyrianlabs/homebrew-tap` |
+| `RELEASE_SIGNING_KEY` | `release` environment secret | minisign secret key for `vlr sign` (`[signing]` only) |
+| `RELEASE_SIGNING_KEY_PASSWORD` | `release` environment secret | its password |
 
 vl-release also accepts the legacy per-repository names `NEXUS_PASS` and `NEXUS_REPO_URL` as
 fallbacks, so existing workflows can migrate without renaming secrets.
+
+## Signed checksums (`[signing]`)
+
+`vlr sign` signs `SHA256SUMS` with the release-signing key (`vlr help signing`). Give it a job of its
+own that runs only vl-release, in the GitHub environment `release`, so that the key and its
+password are environment secrets no other job can read:
+
+```yaml
+  sign:
+    name: Sign SHA256SUMS
+    needs: build
+    if: needs.build.outputs.signing == 'true'   # `vlr status --github-output` writes signing=true with [signing]
+    environment: release                        # the only place the two secrets exist
+    runs-on: ...
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@...              # the release tag
+      - uses: actions/download-artifact@...     # the build job's release/ directory
+        with: { name: <build artifact>, path: release }
+      # Signs only if SHA256SUMS matches the assets; writes the signature only after it verifies with a
+      # key pinned in release.toml. The variables are set on this step alone.
+      - name: Sign SHA256SUMS
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          RELEASE_SIGNING_KEY_PASSWORD: ${{ secrets.RELEASE_SIGNING_KEY_PASSWORD }}
+        run: vlr sign
+      - uses: actions/upload-artifact@...
+        with: { name: <build artifact>-signature, path: release/SHA256SUMS.minisig, if-no-files-found: error }
+```
+
+The job that runs `vlr github-release` then `needs: sign`, downloads `<build artifact>-signature` into
+`release/` next to the build artifact, and runs `vlr github-release` unchanged: it verifies the
+signature against the pinned keys, for this project and tag, before it creates or changes anything,
+and uploads `SHA256SUMS.minisig` after `SHA256SUMS`. A missing or failing signature stops the release
+there; re-run the failed jobs after fixing the cause (a re-run signs byte-identical bytes).
+
+Where a needed job may be skipped (the signing job of a repository without `[signing]`), give the
+publishing job `if: ${{ !cancelled() && needs.sign.result != 'failure' && ... }}`; vl-release itself
+still refuses to publish an unsigned release of a repository that has `[signing]`.
+
+The runner needs Python's `cryptography` package for `vlr sign`, `vlr verify-signature` and a signed
+`vlr github-release` (`python3-cryptography`, which the vl-release Debian package recommends;
+`vlr doctor --strict` checks it).
+
+GitHub configuration, once per repository (Settings → Environments):
+
+1. Create the environment **`release`**.
+2. **Deployment branches and tags**: "Selected branches and tags", one rule for the tag pattern
+   **`v*`** (type *Tag*) and nothing else, so only a release tag's workflow run can use it (pull
+   requests and branch runs cannot). Optionally add a required reviewer to approve each signature.
+3. **Environment secrets** `RELEASE_SIGNING_KEY` and `RELEASE_SIGNING_KEY_PASSWORD`. Never as
+   repository or organization secrets: those reach every job.
+4. Protect the tags themselves: a tag ruleset on `refs/tags/v*` that restricts creation, update
+   and deletion to the maintainers (the environment trusts any `v*` tag).
 
 ## npm
 

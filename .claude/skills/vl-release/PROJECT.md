@@ -23,7 +23,7 @@ this file says how it applies here.
 ## Release channels
 
 - **Debian packages** (built by `vlr build-deb` from `debian/`, revision 1):
-  - `vl-release`: architecture `all`; must ship `usr/bin/vl-release`, `usr/bin/vlr`, `usr/lib/python3/dist-packages/vlrelease/cli.py`, `usr/lib/python3/dist-packages/vlrelease/skill/SKILL.md.in`, `usr/lib/python3/dist-packages/vlrelease/skill/PROJECT.md.in`, `usr/lib/python3/dist-packages/vlrelease/docs/config.md`, `usr/share/doc/vl-release/README.md`, `usr/share/doc/vl-release/RELEASE_NOTES.md`; must never ship `*__pycache__*`, `*.pyc`, `usr/lib/python3/dist-packages/tests*`; ships byte-identical copies of `RELEASE_NOTES.md`, `vlrelease/__init__.py`
+  - `vl-release`: architecture `all`; must ship `usr/bin/vl-release`, `usr/bin/vlr`, `usr/lib/python3/dist-packages/vlrelease/cli.py`, `usr/lib/python3/dist-packages/vlrelease/skill/SKILL.md.in`, `usr/lib/python3/dist-packages/vlrelease/skill/PROJECT.md.in`, `usr/lib/python3/dist-packages/vlrelease/docs/config.md`, `usr/lib/python3/dist-packages/vlrelease/docs/signing.md`, `usr/share/doc/vl-release/README.md`, `usr/share/doc/vl-release/RELEASE_NOTES.md`; must never ship `*__pycache__*`, `*.pyc`, `usr/lib/python3/dist-packages/tests*`; ships byte-identical copies of `RELEASE_NOTES.md`, `vlrelease/__init__.py`
 - **APT**: https://apt.valkyrianlabs.com (suite `stable`, components main), published by release CI with `vlr publish-deb`
 - **Source archive** of the prepared tree, attached to the GitHub release
 - **Homebrew**: formula template `packaging/homebrew/vl-release.rb`, published to `valkyrianlabs/homebrew-tap` as `Formula/vl-release.rb`
