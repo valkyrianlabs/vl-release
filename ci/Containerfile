@@ -11,21 +11,42 @@ FROM docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d
 
 ARG NODE_VERSION=24.21.0
 ARG PYTHON_VERSION=3.14
-# Passed by ci/run-ci (it tags images with the ValkyrianLabs tool versions); unused here.
+# Set by ci/run-ci: the newest version of each ValkyrianLabs tool (vl-release, pmdocs) that this
+# file installs. It installs none, so this stays empty and their releases never rebuild the image.
 ARG VALKYRIANLABS_TOOLS=""
 
 ENV DEBIAN_FRONTEND=noninteractive \
     HOME=/home/ci \
     CI=true
 
+# Package archives sometimes fail requests: retry downloads, and stop on an incomplete package index.
+RUN printf '%s\n' 'Acquire::Retries "8";' 'APT::Update::Error-Mode "any";' > /etc/apt/apt.conf.d/80-ci-retries
+
+# apt retries timeouts and refused connections, but gives a file one request only on an HTTP 503. Network steps
+# without retries of their own run under ci-retry: up to 10 attempts, 5 s, 10 s, 15 s ... apart. A re-run
+# apt-get install keeps the .deb files it already downloaded, so its attempts add up.
+RUN printf '%s\n' '#!/bin/sh' \
+      '# ci-retry COMMAND [ARGS...]: run COMMAND; if it fails, try again, 10 attempts in all, 5 s, 10 s ... apart.' \
+      'attempt=1' \
+      'while :; do' \
+      '  "$@" && exit 0' \
+      '  status=$?' \
+      '  [ "$attempt" -lt 10 ] || exit "$status"' \
+      '  echo "ci-retry: attempt $attempt of 10 failed (status $status), retrying in $((attempt * 5)) s: $*" >&2' \
+      '  sleep "$((attempt * 5))"' \
+      '  attempt=$((attempt + 1))' \
+      'done' > /usr/local/bin/ci-retry \
+ && chmod 0755 /usr/local/bin/ci-retry
+
 # Base tools. sudo is for CI steps that want root inside the container; every user in this
 # container may use it, and container root is an unprivileged subordinate uid on the host.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
+RUN ci-retry apt-get update \
+ && ci-retry apt-get install -y --no-install-recommends \
       ca-certificates curl git gnupg sudo xz-utils software-properties-common \
       build-essential dpkg-dev debhelper dh-python python3 python3-all python3-cryptography minisign ruby \
- && add-apt-repository -y ppa:deadsnakes/ppa \
- && apt-get install -y --no-install-recommends "python${PYTHON_VERSION}" "python${PYTHON_VERSION}-venv" \
+ && ci-retry add-apt-repository -y -n ppa:deadsnakes/ppa \
+ && ci-retry apt-get update \
+ && ci-retry apt-get install -y --no-install-recommends "python${PYTHON_VERSION}" "python${PYTHON_VERSION}-venv" \
  && ln -s "/usr/bin/python${PYTHON_VERSION}" /usr/local/bin/python \
  && ln -s "/usr/bin/python${PYTHON_VERSION}" /usr/local/bin/python3 \
  && echo 'ALL ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/ci \
@@ -36,8 +57,8 @@ RUN apt-get update \
 RUN set -eux; \
     cd /tmp; \
     file="node-v${NODE_VERSION}-linux-x64.tar.xz"; \
-    curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/${file}"; \
-    curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" | grep " ${file}\$" | sha256sum -c -; \
+    curl -fsSLO --retry 8 --retry-all-errors --retry-delay 2 "https://nodejs.org/dist/v${NODE_VERSION}/${file}"; \
+    curl -fsSL --retry 8 --retry-all-errors --retry-delay 2 "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" | grep " ${file}\$" | sha256sum -c -; \
     tar -xJf "$file" -C /usr/local --strip-components=1 --no-same-owner; \
     rm -f "$file"; \
     node --version; npm --version
@@ -45,11 +66,11 @@ RUN set -eux; \
 # GitHub CLI from its signed APT repository.
 RUN set -eux; \
     install -d -m 0755 /etc/apt/keyrings; \
-    curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli.gpg; \
+    curl -fsSL --retry 8 --retry-all-errors --retry-delay 2 https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli.gpg; \
     chmod 0644 /etc/apt/keyrings/githubcli.gpg; \
     echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list; \
-    apt-get update; \
-    apt-get install -y --no-install-recommends gh; \
+    ci-retry apt-get update; \
+    ci-retry apt-get install -y --no-install-recommends gh; \
     rm -rf /var/lib/apt/lists/*; \
     gh --version | head -1
 
