@@ -33,6 +33,15 @@ jobs:
       - name: Unit and integration tests
         run: python -m unittest discover -s tests -t . -v
 
+      # The signing tests need pyca/cryptography (Ed25519), which Ubuntu ships for the system Python 3.12 only
+      # (python3-cryptography); under the default 3.14 they skip. Here a missing package fails instead.
+      - name: Release-signing tests (system Python 3.12 + python3-cryptography)
+        run: |
+          # The stock minisign must be present: these tests check vlr's keys and signatures against it in both
+          # directions, including a password-protected key (1 GiB scrypt, a few seconds).
+          command -v minisign
+          VLR_REQUIRE_CRYPTO=1 VLR_TEST_MINISIGN_SCRYPT=1 /usr/bin/python3 -m unittest tests.test_signing -v
+
   contract:
     name: Release contract and rehearsal
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'self-hosted' }}

@@ -4,6 +4,11 @@ Title and body come from the prepared release-notes entry (never regenerated). A
 uploaded without --clobber; an asset that already exists is compared by sha256 (GitHub's asset
 `digest`, or a download when the API doesn't report one): identical -> skipped, different -> refused.
 Uses the `gh` CLI, which reads GH_TOKEN/GITHUB_TOKEN in CI.
+
+With `[signing]`, nothing is published (not even the release itself) unless SHA256SUMS matches
+the assets and its signature verifies with a trusted key for this release; the signature is then
+uploaded after SHA256SUMS. Without `[signing]`, a signature file in the output directory is
+refused: it could not have been checked.
 """
 
 from __future__ import annotations
@@ -14,10 +19,11 @@ import os
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from vlrelease.checksums import SHA256SUMS_NAME, release_assets, sha256_file
+from vlrelease.checksums import SHA256SUMS_NAME, SIGNATURE_NAMES, release_assets, sha256_file
 from vlrelease.config import Config
 from vlrelease.errors import ConfigError, IntegrityError, ReleaseError
 from vlrelease.prepare import current_entry, format_release_title
@@ -68,6 +74,7 @@ def publish_github_release(
     dry_run: bool = False,
     runner: Runner = subprocess.run,
     log: Callable[[str], None] = print,
+    now: datetime | None = None,
 ) -> GitHubReleaseResult:
     repo = repository or config.project.repository or os.environ.get("GITHUB_REPOSITORY", "")
     if not repo:
@@ -76,9 +83,25 @@ def publish_github_release(
     tag = config.tag_for(entry.version)
     title = format_release_title(config, version=entry.version, title=entry.title)
     body = release_body(config)
+    signature: Path | None = None
+    if config.signing is not None:
+        from vlrelease.signing import verify_release_signature
+
+        verified = verify_release_signature(config, now=now)
+        signature = verified.path
+        log(f"{verified.path.name}: verified with trusted {verified.key.scheme} key {verified.key.id} ({verified.policy})")
+    else:
+        stray = sorted(name for name in SIGNATURE_NAMES if (config.output_dir / name).exists())
+        if stray:
+            raise ReleaseError(
+                f"{', '.join(stray)} is in {config.output_dir}, but release.toml has no [signing] to verify it against; "
+                "refusing to publish an unchecked signature"
+            )
     assets = list(release_assets(config.output_dir))
     if (config.output_dir / SHA256SUMS_NAME).is_file():
         assets.append(config.output_dir / SHA256SUMS_NAME)
+    if signature is not None:
+        assets.append(signature)
     if not assets:
         raise ReleaseError(f"No release assets under {config.output_dir}")
     result = GitHubReleaseResult(tag=tag, repository=repo, dry_run=dry_run)

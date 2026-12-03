@@ -317,6 +317,43 @@ username_env = "PRIVATE_NPM_USER"
 password_env = "PRIVATE_NPM_PASSWORD"
 ```
 
+## `[signing]`
+
+Signed release checksums (`vlr help signing`). With this table, `vlr sign` signs `SHA256SUMS`
+into `SHA256SUMS.minisig` and `vlr github-release` refuses to publish unless that signature
+verifies with a trusted key, for this project and tag. Without it, nothing changes.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `scheme` | `"minisign-ed25519"` | Scheme `vlr sign` signs with (minisign, Ed25519, prehashed; `SHA256SUMS.minisig`) |
+| `policy` | `"pinned"` | Trust policy: `pinned` trusts exactly the keys below, until their `not_after` |
+| `secret_key_env` | `"RELEASE_SIGNING_KEY"` | Variable holding the minisign secret key (the file, or its base64 line) |
+| `password_env` | `"RELEASE_SIGNING_KEY_PASSWORD"` | Variable holding its password (required for a password-protected key) |
+| `enabled` | `true` | `false` turns signing off |
+
+### `[[signing.trusted_keys]]`
+
+At least one, with the signing scheme. List two during a rotation; `vlr sign` signs with
+whichever trusted key the environment holds.
+
+| Key | Meaning |
+|---|---|
+| `scheme` | required: `"minisign-ed25519"` |
+| `id` | required: the key id as minisign prints it (hex); must match `public_key` |
+| `public_key` | required: the base64 line of the minisign public key (`minisign -P` takes it) |
+| `not_after` | optional: a TOML date (trusted through that day, UTC) or an offset date-time; after it the key signs and publishes nothing |
+| `comment` | optional: a note for humans |
+
+```toml
+[signing]
+
+[[signing.trusted_keys]]
+scheme = "minisign-ed25519"
+id = "<the key id minisign printed>"
+public_key = "<line 2 of release-signing.pub>"
+not_after = 2027-12-31
+```
+
 ## `[homebrew]`
 
 | Key | Default | Meaning |

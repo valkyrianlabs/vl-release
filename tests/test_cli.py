@@ -228,7 +228,7 @@ class HelpTests(RepoTestCase):
         outside.mkdir()
         code, out, _ = self.vlr("help", cwd=outside)
         self.assertEqual(code, 0)
-        for topic in ("config", "staging", "ci"):
+        for topic in ("config", "staging", "ci", "signing"):
             self.assertIn(topic, out)
             code, text, _ = self.vlr("help", topic, cwd=outside)
             self.assertEqual(code, 0)

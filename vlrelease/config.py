@@ -10,14 +10,18 @@ import os
 import re
 import tomllib
 from dataclasses import dataclass, field
+from datetime import date, datetime, time, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vlrelease import __version__
-from vlrelease.errors import ConfigError
+from vlrelease.errors import ConfigError, ReleaseError
 from vlrelease.gitutil import find_repo_root
 from vlrelease.policy import DEFAULT_POLICY, POLICIES, VersionPolicy, get_policy
 from vlrelease.semver import Version, satisfies
+
+if TYPE_CHECKING:
+    from vlrelease.trust import TrustedKey
 
 CONFIG_FILENAME = "release.toml"
 SUPPORTED_SCHEMA_VERSIONS = (1,)
@@ -196,6 +200,22 @@ class HomebrewConfig:
 
 
 @dataclass(frozen=True)
+class SigningConfig:
+    """`[signing]`: SHA256SUMS is signed (`vlr sign`) and verified before publication.
+
+    The private key and its password reach vl-release only through the environment variables
+    named here. Trust is data: the scheme vl-release signs with, the trust policy, and the list of
+    trusted keys (see vlrelease.trust).
+    """
+
+    trusted_keys: tuple["TrustedKey", ...]
+    scheme: str = "minisign-ed25519"
+    policy: str = "pinned"
+    secret_key_env: str = "RELEASE_SIGNING_KEY"
+    password_env: str = "RELEASE_SIGNING_KEY_PASSWORD"
+
+
+@dataclass(frozen=True)
 class Config:
     root: Path
     path: Path
@@ -210,6 +230,7 @@ class Config:
     homebrew: HomebrewConfig | None = None
     npm: NpmConfig | None = None
     npm_registries: tuple[NpmRegistryConfig, ...] = ()
+    signing: SigningConfig | None = None
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     def resolve(self, relative: str) -> Path:
@@ -512,6 +533,7 @@ def parse_config(data: dict[str, Any], *, root: Path, path: Path) -> Config:
         publish.finish()
     homebrew = _parse_homebrew(top.table("homebrew"), project)
     npm = _parse_npm(top.table("npm"))
+    signing = _parse_signing(top.table("signing"))
     top.finish()
 
     if policy.name != DEFAULT_POLICY:
@@ -556,6 +578,7 @@ def parse_config(data: dict[str, Any], *, root: Path, path: Path) -> Config:
         homebrew=homebrew,
         npm=npm,
         npm_registries=npm_registries,
+        signing=signing,
         raw=data,
     )
 
@@ -865,3 +888,82 @@ def _parse_npm_registries(raw: Any) -> tuple[NpmRegistryConfig, ...]:
     if len(names) != len(set(names)):
         raise ConfigError("publish.npm lists the same registry name more than once")
     return tuple(registries)
+
+
+def _parse_not_after(value: Any, where: str) -> datetime | None:
+    """A TOML date (trusted through the end of that day, UTC) or an offset date-time."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            raise ConfigError(f"{where} must be a date (2027-12-31) or a date-time with an offset (2027-12-31T00:00:00Z)")
+        return value.astimezone(timezone.utc)
+    if isinstance(value, date):
+        return datetime.combine(value, time(23, 59, 59), tzinfo=timezone.utc)
+    raise ConfigError(f"{where} must be a TOML date (2027-12-31, unquoted) or an offset date-time")
+
+
+def _parse_signing(table: _Table | None) -> SigningConfig | None:
+    if table is None:
+        return None
+    from vlrelease.trust import POLICIES, SCHEMES, TrustedKey
+
+    enabled = table.boolean("enabled", True)
+    defaults = SigningConfig(trusted_keys=())
+    scheme = table.string("scheme", defaults.scheme) or defaults.scheme
+    policy = table.string("policy", defaults.policy) or defaults.policy
+    secret_key_env = table.string("secret_key_env", defaults.secret_key_env) or defaults.secret_key_env
+    password_env = table.string("password_env", defaults.password_env) or defaults.password_env
+    raw_keys = table.raw("trusted_keys")
+    table.finish()
+    if scheme not in SCHEMES:
+        raise ConfigError(f"signing.scheme {scheme!r} is unknown; known: {', '.join(SCHEMES)}")
+    if policy not in POLICIES:
+        raise ConfigError(f"signing.policy {policy!r} is unknown; known: {', '.join(POLICIES)}")
+    for key, value in (("secret_key_env", secret_key_env), ("password_env", password_env)):
+        if not _ENV_NAME.fullmatch(value):
+            raise ConfigError(f"signing.{key} {value!r} is not an environment variable name")
+    if secret_key_env == password_env:
+        raise ConfigError("signing.secret_key_env and signing.password_env must name different variables")
+    if raw_keys is None:
+        raw_keys = []
+    if not isinstance(raw_keys, list):
+        raise ConfigError("signing.trusted_keys must be an array of tables ([[signing.trusted_keys]], one per key)")
+    keys: list[TrustedKey] = []
+    for index, item in enumerate(raw_keys):
+        where = f"signing.trusted_keys[{index}]"
+        entry = _Table(item, where)
+        key_scheme = entry.string("scheme", required=True) or ""
+        key_id = entry.string("id", required=True) or ""
+        public_key = entry.string("public_key", required=True) or ""
+        not_after = _parse_not_after(entry.raw("not_after"), f"{where}.not_after")
+        comment = entry.string("comment")
+        entry.finish()
+        if key_scheme not in SCHEMES:
+            raise ConfigError(f"{where}.scheme {key_scheme!r} is unknown; known: {', '.join(SCHEMES)}")
+        implementation = SCHEMES[key_scheme]
+        try:
+            canonical_id = implementation.canonical_id(key_id)
+            embedded_id, encoded = implementation.canonical_key(public_key)
+        except ReleaseError as exc:
+            raise ConfigError(f"{where}: {exc}") from None
+        if embedded_id != canonical_id:
+            raise ConfigError(f"{where}.id is {canonical_id}, but public_key is key {embedded_id}")
+        keys.append(TrustedKey(scheme=key_scheme, id=canonical_id, public_key=encoded, not_after=not_after, comment=comment))
+    seen = [(key.scheme, key.id) for key in keys]
+    if len(seen) != len(set(seen)):
+        raise ConfigError("signing.trusted_keys lists the same key more than once")
+    if policy == "pinned" and not any(key.scheme == scheme for key in keys):
+        raise ConfigError(
+            f"[signing] needs at least one [[signing.trusted_keys]] entry with scheme = {scheme!r} "
+            "(the public key the release signature must verify with)"
+        )
+    if not enabled:
+        return None
+    return SigningConfig(
+        trusted_keys=tuple(keys),
+        scheme=scheme,
+        policy=policy,
+        secret_key_env=secret_key_env,
+        password_env=password_env,
+    )

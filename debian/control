@@ -21,6 +21,7 @@ Depends:
 Recommends:
  curl,
  dpkg-dev,
+ python3-cryptography,
  valkyrianlabs-archive-keyring,
 Suggests:
  gh,
@@ -30,4 +31,4 @@ Description: deterministic release toolkit for Valkyrian Labs projects
  release documentation and its deterministic promotion into the published
  history, Debian package builds and contract validation, reproducible source
  archives, integrity-checked APT publication and verification, GitHub
- releases, and Homebrew tap formulas.
+ releases with signed checksums, and Homebrew tap formulas.

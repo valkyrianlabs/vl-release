@@ -34,6 +34,7 @@ required_paths = [
   "usr/lib/python3/dist-packages/vlrelease/skill/SKILL.md.in",
   "usr/lib/python3/dist-packages/vlrelease/skill/PROJECT.md.in",
   "usr/lib/python3/dist-packages/vlrelease/docs/config.md",
+  "usr/lib/python3/dist-packages/vlrelease/docs/signing.md",
   "usr/share/doc/vl-release/README.md",
   "usr/share/doc/vl-release/RELEASE_NOTES.md",
 ]

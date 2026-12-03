@@ -4,7 +4,9 @@
 # Ubuntu 24.04 (the release target), Python 3.14 from the deadsnakes PPA as `python`/`python3`
 # on PATH (the system /usr/bin/python3 stays 3.12 for dh-python package builds), the Debian
 # packaging toolchain, ruby (Homebrew formula rendering), Node/npm (tests/test_npm.py runs
-# `npm pack`) and the GitHub CLI (`vlr github-release`).
+# `npm pack`), the GitHub CLI (`vlr github-release`) and python3-cryptography (Ed25519 for signed
+# release checksums; Ubuntu builds it for the system Python 3.12, so signing runs under /usr/bin/python3)
+# and the stock minisign tool, which the signing tests check vlr's own minisign code against.
 FROM docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
 
 ARG NODE_VERSION=24.21.0
@@ -21,7 +23,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl git gnupg sudo xz-utils software-properties-common \
-      build-essential dpkg-dev debhelper dh-python python3 python3-all ruby \
+      build-essential dpkg-dev debhelper dh-python python3 python3-all python3-cryptography minisign ruby \
  && add-apt-repository -y ppa:deadsnakes/ppa \
  && apt-get install -y --no-install-recommends "python${PYTHON_VERSION}" "python${PYTHON_VERSION}-venv" \
  && ln -s "/usr/bin/python${PYTHON_VERSION}" /usr/local/bin/python \

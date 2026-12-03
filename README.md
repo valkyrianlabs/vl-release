@@ -69,7 +69,8 @@ Adopting vl-release in a repository:
    targets, channels and checks, rendered from `release.toml`. Re-run it after changing the config
    (`vlr check` warns when it is stale).
 
-Offline references ship with the tool: `vlr help config`, `vlr help staging`, `vlr help ci`.
+Offline references ship with the tool: `vlr help config`, `vlr help staging`, `vlr help ci`,
+`vlr help signing`.
 
 ### Staged documents
 
@@ -120,11 +121,13 @@ With several branches in flight, add a **fragment** per change instead of editin
 | `vlr build-npm` | Pack the npm packages from the prepared work tree (`npm pack` or `pnpm pack`): `[npm]`, every `[[npm.packages]]` package, plus one derived tarball per alias name |
 | `vlr publish-npm [--dry-run] [--registry NAME] [--require-enabled]` | Idempotent, integrity-checked publication to every `[[publish.npm]]` registry + verification |
 | `vlr verify-npm [--registry NAME] [--timeout S]` | Wait until the registries list the built tarball by integrity |
-| `vlr github-release` | Create/update the GitHub release and upload assets (idempotent) |
+| `vlr sign` / `vlr verify-signature` | Sign `SHA256SUMS` into `SHA256SUMS.minisig` with the key from the environment / verify it against the trusted keys in `release.toml` (`[signing]`) |
+| `vlr signing-keys [--pub KEY_ID]` | List the trusted release-signing keys / print one as a `minisign.pub` file |
+| `vlr github-release` | Create/update the GitHub release and upload assets (idempotent; with `[signing]`, only after the signature verifies) |
 | `vlr cut patch\|minor\|major\|revision\|VERSION [--push]` | Bump, commit, annotated tag, atomic push (resumable; the release commit must be a pure version bump) |
 | `vlr finalize [--record FILE]` | After publication: commit the promoted history + cleared `_NEXT` to the branch |
 | `vlr install-skill` / `vlr install-local-skill` | Generic agent skill / this repository's `PROJECT.md` |
-| `vlr help config\|staging\|ci` | Offline references |
+| `vlr help config\|staging\|ci\|signing` | Offline references |
 | `vlr init` / `vlr doctor` | Scaffold the contract files / check the toolchain (works anywhere) |
 
 Every project command discovers the Git root from the current directory (or `--repo PATH`) and
@@ -173,6 +176,12 @@ Publishing is boring and unforgiving:
   the URL is downloaded and its sha256 checked; a published formula version is never changed.
 - `SHA256SUMS` must match before anything is published; package contracts must pass; versions
   must agree everywhere.
+- **Signed checksums** (`[signing]`): `vlr sign` signs `SHA256SUMS` with a dedicated minisign
+  (Ed25519) release-signing key from the environment and writes `SHA256SUMS.minisig` only after it
+  verifies against the public keys pinned in `release.toml`; `vlr github-release` checks it again
+  and publishes nothing without a valid signature for this project and tag. Anyone verifies offline
+  with `minisign -Vm SHA256SUMS -P <key>` and `sha256sum -c SHA256SUMS`. Key publication, rotation
+  and the trust-policy design: `vlr help signing`.
 
 ## Environment
 
@@ -189,6 +198,7 @@ Publishing is boring and unforgiving:
 | `HOMEBREW_TAP_BRANCH` | tap branch override |
 | `SOURCE_DATE_EPOCH` | release date override |
 | `GH_TOKEN` / `GITHUB_TOKEN` | `github-release` (through `gh`) |
+| `RELEASE_SIGNING_KEY`, `RELEASE_SIGNING_KEY_PASSWORD` | `sign`: the minisign secret key and its password (`[signing]` renames them); read once, never logged or written to disk |
 
 ## CI
 
@@ -204,7 +214,8 @@ python3 -m unittest discover -s tests -t .    # stdlib unittest; Python 3.12 and
 ```
 
 Runtime dependencies: Python ≥ 3.12 standard library and `git`. `dpkg-dev` (build/validate),
-`curl` (APT upload), `npm` (npm packages) and `gh` (GitHub releases) are needed only for the commands that use them.
+`curl` (APT upload), `npm` (npm packages), `gh` (GitHub releases) and Python's `cryptography`
+(Ed25519 for signed checksums, `python3-cryptography`) are needed only for the commands that use them.
 
 vl-release is maintained with its own workflow: keep `.release/*_NEXT.md` current as you change
 it (see `.claude/skills/vl-release/SKILL.md`).

@@ -150,6 +150,8 @@ def cmd_status(args: argparse.Namespace) -> int:
             "npm_registries": [registry.name for registry in config.npm_registries],
         },
     )
+    if config.signing is not None:  # only when configured: unsigned repositories report exactly as before
+        payload["channels"]["signing"] = config.signing.scheme
     if args.github_output:
         _github_output(
             {
@@ -165,6 +167,8 @@ def cmd_status(args: argparse.Namespace) -> int:
                 "npm_registries": ",".join(payload["channels"]["npm_registries"]),
                 # Only under a non-default version policy (semver output is unchanged).
                 **{key: payload[key] for key in ("version_policy", "upstream_version", "packaging_revision") if key in payload},
+                # Only with [signing]: lets a workflow run its signing job only where it applies.
+                **({"signing": True} if config.signing is not None else {}),
             }
         )
     if args.json:
@@ -456,6 +460,50 @@ def cmd_verify_published(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_sign(args: argparse.Namespace) -> int:
+    from vlrelease.signing import sign_release
+
+    result = sign_release(_config(args), log=_log(args))
+    if args.json:
+        _print_json(result.as_dict())
+    return EXIT_OK
+
+
+def cmd_verify_signature(args: argparse.Namespace) -> int:
+    from vlrelease.signing import verify_release_signature
+
+    result = verify_release_signature(_config(args))
+    if args.json:
+        _print_json({"ok": True, **result.as_dict()})
+    else:
+        expiry = f", trusted until {result.key.not_after.isoformat()}" if result.key.not_after else ""
+        print(f"{result.path.name}: ok ({result.key.scheme} key {result.key.id}, policy {result.policy}{expiry})")
+        print(f"  trusted comment: {' '.join(f'{k}:{v}' if v else k for k, v in result.metadata.items())}")
+    return EXIT_OK
+
+
+def cmd_signing_keys(args: argparse.Namespace) -> int:
+    from vlrelease import minisign
+    from vlrelease.signing import require_signing
+
+    signing = require_signing(_config(args))
+    if args.pub:
+        wanted = minisign.format_key_id(minisign.parse_key_id(args.pub))
+        key = next((key for key in signing.trusted_keys if key.scheme == "minisign-ed25519" and key.id == wanted), None)
+        if key is None:
+            raise ReleaseError(f"no trusted minisign key {args.pub} in release.toml (`vlr signing-keys` lists them)")
+        sys.stdout.write(minisign.parse_public_key(key.public_key).file_text())
+        return EXIT_OK
+    if args.json:
+        _print_json({"scheme": signing.scheme, "policy": signing.policy, "trusted_keys": [k.as_dict() for k in signing.trusted_keys]})
+        return EXIT_OK
+    print(f"signing scheme: {signing.scheme}  trust policy: {signing.policy}")
+    for key in signing.trusted_keys:
+        until = key.not_after.isoformat() if key.not_after else "no expiry"
+        print(f"  {key.id:<16}  {key.scheme:<18} until {until:<25} {key.public_key}" + (f"  # {key.comment}" if key.comment else ""))
+    return EXIT_OK
+
+
 def cmd_github_release(args: argparse.Namespace) -> int:
     from vlrelease.github_release import publish_github_release
 
@@ -574,6 +622,7 @@ HELP_TOPICS = {
     "config": ("config.md", "release.toml reference"),
     "staging": ("staging.md", "staged release documents, history files and how prepare promotes them"),
     "ci": ("ci.md", "the release CI transaction and workflow conventions"),
+    "signing": ("signing.md", "signed release checksums: verifying offline, keys, rotation, trust policies"),
 }
 
 
@@ -694,6 +743,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--registry", action="append", metavar="NAME", help="only this registry (repeatable; default: all)")
     p.add_argument("--timeout", type=float, metavar="SECONDS")
 
+    add("sign", cmd_sign, "sign SHA256SUMS with the key from the environment; written only if it verifies with a trusted key")
+    add("verify-signature", cmd_verify_signature, "verify the SHA256SUMS signature against the trusted keys in release.toml")
+    p = add("signing-keys", cmd_signing_keys, "list the trusted release-signing keys ([signing] in release.toml)")
+    p.add_argument("--pub", metavar="KEY_ID", help="print that key as a minisign public key file (minisign.pub)")
+
     p = add("github-release", cmd_github_release, "create/update the GitHub release and upload assets (idempotent)")
     p.add_argument("--repository", metavar="OWNER/NAME")
     p.add_argument("--dry-run", action="store_true")
@@ -741,7 +795,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="replace a hand-written PROJECT.md")
     p.add_argument("--check", action="store_true", help="exit 1 if PROJECT.md is missing or outdated")
 
-    p = add("help", cmd_help, "offline references: config, staging, ci", json_flag=False)
+    p = add("help", cmd_help, "offline references: config, staging, ci, signing", json_flag=False)
     p.add_argument("topic", nargs="?", choices=sorted(HELP_TOPICS))
     return parser
 

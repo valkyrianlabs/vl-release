@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 
 from vlrelease import debchangelog
@@ -26,9 +27,30 @@ class CheckReport:
         return {"ok": self.ok, "errors": self.errors, "warnings": self.warnings, "state": self.state.as_dict()}
 
 
-def check_repository(config: Config, *, release: bool = False, tag: str | None = None) -> CheckReport:
+# `vlr check` warns this long before a trusted signing key expires: time to rotate.
+SIGNING_KEY_EXPIRY_WARNING = timedelta(days=30)
+
+
+def check_repository(
+    config: Config, *, release: bool = False, tag: str | None = None, now: datetime | None = None
+) -> CheckReport:
     state = read_release_state(config)
     report = CheckReport(state=state, errors=list(state.errors), warnings=list(state.warnings))
+
+    if config.signing is not None:
+        when = now or datetime.now(timezone.utc)
+        usable = [key for key in config.signing.trusted_keys if key.scheme == config.signing.scheme and not key.expired(when)]
+        if config.signing.policy == "pinned" and not usable:
+            report.errors.append(
+                f"[signing]: every trusted {config.signing.scheme} key has expired; releases cannot be signed "
+                "(rotate: `vlr help signing`)"
+            )
+        for key in config.signing.trusted_keys:
+            if key.not_after is not None and when <= key.not_after < when + SIGNING_KEY_EXPIRY_WARNING:
+                report.warnings.append(
+                    f"trusted signing key {key.id} expires at {key.not_after.isoformat()}; rotate before then "
+                    "(`vlr help signing`)"
+                )
 
     if config.debian is not None:
         control = config.resolve("debian/control")
