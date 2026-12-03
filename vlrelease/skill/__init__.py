@@ -150,6 +150,14 @@ def render_local_skill(config: Config) -> str:
             f"- **Homebrew**: formula template `{config.homebrew.formula}`, published to "
             f"`{config.homebrew.tap}` as `{config.homebrew.tap_path}`"
         )
+    if config.signing is not None:
+        keys = ", ".join(f"`{key.id}`" for key in config.signing.trusted_keys)
+        channels.append(
+            f"- **Signed checksums**: `vlr sign` signs `SHA256SUMS` ({config.signing.scheme}) with the key in "
+            f"`{config.signing.secret_key_env}` (release CI's signing job only); `vlr github-release` refuses to publish "
+            f"unless the signature verifies with a trusted key ({config.signing.policy}: {keys}). Never commit or log a "
+            "private key; rotation: `vlr help signing`"
+        )
     if not channels:
         channels.append("- No publication channels are configured; releases are tags plus release notes.")
 

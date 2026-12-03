@@ -57,6 +57,19 @@ def run_doctor(config: Config | None, *, strict: bool = False) -> list[Check]:
     checks.append(_tool("npm", "build-npm / publish-npm", required=strict and npm))
     if config is not None and config.npm is not None and any(npm.packer == "pnpm" for npm in config.npm.all_packages):
         checks.append(_tool("pnpm", "build-npm (packer = pnpm)", required=strict))
+    if config is not None and config.signing is not None:
+        from vlrelease.minisign import crypto_available
+
+        available = crypto_available()
+        checks.append(
+            Check(
+                "cryptography",
+                available,
+                "Python package for Ed25519 (vlr sign / verify-signature / github-release)"
+                + ("" if available else ": install python3-cryptography or `pip install cryptography`"),
+                strict,
+            )
+        )
     checks.append(_tool("gh", "github-release", required=False))
     checks.append(_tool("ruby", "Homebrew formula syntax check", required=False, version_args=("-v",)))
     return checks

@@ -1,8 +1,9 @@
 """SHA256SUMS for the release output directory (coreutils `sha256sum` format).
 
 Operators can check downloaded assets with `sha256sum -c SHA256SUMS --ignore-missing`.
-Every regular top-level file in the output directory is covered except SHA256SUMS itself,
-logs and dot-files; subdirectories (e.g. `meta/`) hold bookkeeping and are not release assets.
+Every regular top-level file in the output directory is covered except SHA256SUMS itself, its
+signature (`vlr sign`), logs and dot-files; subdirectories (e.g. `meta/`) hold bookkeeping and
+are not release assets.
 """
 
 from __future__ import annotations
@@ -12,6 +13,9 @@ import re
 from pathlib import Path
 
 SHA256SUMS_NAME = "SHA256SUMS"
+# Signatures of SHA256SUMS, one per signature scheme (vlrelease.trust.SCHEMES: SHA256SUMS + suffix).
+# They sign the checksums file, so they are never listed in it.
+SIGNATURE_NAMES = frozenset({f"{SHA256SUMS_NAME}.minisig"})
 _LINE = re.compile(r"^(?P<digest>[0-9a-f]{64}) [ *](?P<name>[^/\\]+)$")
 
 
@@ -32,6 +36,7 @@ def release_assets(output_dir: Path) -> tuple[Path, ...]:
             for path in output_dir.iterdir()
             if path.is_file()
             and path.name != SHA256SUMS_NAME
+            and path.name not in SIGNATURE_NAMES
             and not path.name.startswith(".")
             and not path.name.endswith(".log")
         )
