@@ -8,7 +8,8 @@
 # Every job checks out the release tag and runs vlr from that checkout (bin/ is first on PATH in
 # the CI container), so the tool always releases itself with its own code. Linux jobs run every
 # step in the disposable CI container (ci/run-ci, rootless Podman): no host sudo, host packages or
-# Docker on the self-hosted runner; only the Homebrew install check runs on GitHub's macOS. `vlr prepare` is deterministic,
+# Docker on the self-hosted runner; only the Homebrew install check (GitHub's macOS) and the sign job (GitHub's Ubuntu,
+# so the signing key never reaches a long-lived machine) run elsewhere. `vlr prepare` is deterministic,
 # so later jobs re-run it and get byte-identical documents; `finalize --record` proves it.
 # Nothing is written back to the repository unless every publication step succeeded.
 #
@@ -20,7 +21,7 @@
 #   vars.RELEASE_RUNNER         (optional)       JSON runner spec for publish-apt, e.g. '["self-hosted","Linux"]'
 #   environment `release`: secrets.RELEASE_SIGNING_KEY, secrets.RELEASE_SIGNING_KEY_PASSWORD
 #                                                the minisign release-signing key (`vlr help signing`); environment
-#                                                secrets, deployable from v* tags only. Used once release.toml has [signing].
+#                                                secrets, deployable from v* tags only. Used because release.toml has [signing].
 
 name: Release
 
@@ -199,22 +200,33 @@ jobs:
           '
 
   # Signs SHA256SUMS with the release-signing key: the only job that can read it (secrets of the environment `release`,
-  # which accepts v* tags only), and it runs nothing but vlr. Skipped until release.toml has [signing].
+  # which accepts v* tags only), and it runs nothing but vlr. Skipped in a repository whose release.toml has no [signing].
   sign:
     name: Sign SHA256SUMS
-    runs-on: self-hosted
+    # An ephemeral GitHub-hosted runner, not the self-hosted pool: the job only signs one small file, and the key
+    # should not pass through a long-lived machine. vlr runs straight from the tag's checkout, outside the CI container.
+    runs-on: ubuntu-24.04
     needs: build
     if: needs.build.outputs.publish == 'true' && needs.build.outputs.signing == 'true'
     environment: release
-    # Every run step executes in the disposable CI container (ci/Containerfile, rootless Podman).
+    timeout-minutes: 15
+    permissions:
+      contents: read
     defaults:
       run:
-        shell: bash ./ci/run-ci bash -euo pipefail {0}
+        shell: bash -euo pipefail {0}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.RELEASE_REF }}
           fetch-depth: 0
+          persist-credentials: false
+
+      # vlr sign needs Python's cryptography (Ed25519); the Debian package is built for /usr/bin/python3.
+      - name: Install python3-cryptography
+        run: |
+          sudo apt-get -o DPkg::Lock::Timeout=300 update -q
+          sudo apt-get -o DPkg::Lock::Timeout=300 install -y python3-cryptography
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -222,8 +234,7 @@ jobs:
           path: release
 
       # Signs only if SHA256SUMS matches the assets, and writes SHA256SUMS.minisig only after it verifies with a key
-      # pinned in release.toml. The key reaches this step alone. /usr/bin/python3: python3-cryptography is built for
-      # the system Python (the container's default python3 is 3.14).
+      # pinned in release.toml. The key and its password reach this step alone.
       - name: Sign SHA256SUMS
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}

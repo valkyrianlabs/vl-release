@@ -136,6 +136,27 @@ reads `release.toml` there; it never searches above the Git root.
 Exit codes: `0` success · `1` check/operation failed · `2` usage or configuration error ·
 `3` publication refused because it would contradict something already published.
 
+## Verify a release
+
+Releases after v0.8.0 carry `SHA256SUMS.minisig`, a [minisign](https://jedisct1.github.io/minisign/) signature of
+`SHA256SUMS` made with the Valkyrian Labs release-signing key:
+
+```
+Key ID:      8AFA8F425EA5D71E
+Public key:  RWQe16VeQo/6ihg/DfxyUSrYnU+TU+s6ROD2ziso4gslzXkKksMWT9J+
+```
+
+The key is also published at <https://keys.valkyrianlabs.com/minisign/8AFA8F425EA5D71E.pub>. Take it from there or from this page,
+not from the release you are checking. In a directory with the downloads:
+
+```sh
+minisign -Vm SHA256SUMS -P 'RWQe16VeQo/6ihg/DfxyUSrYnU+TU+s6ROD2ziso4gslzXkKksMWT9J+'
+sha256sum -c SHA256SUMS --ignore-missing      # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
+```
+
+`minisign` must print `Signature and comment signature verified` and a trusted comment that names
+`project:vl-release` and the release tag; `sha256sum` must report `OK` for every file you downloaded.
+
 ## `vlr prepare` rules
 
 For the canonical version V:
