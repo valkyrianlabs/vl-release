@@ -27,6 +27,7 @@ this file says how it applies here.
 - **APT**: https://apt.valkyrianlabs.com (suite `stable`, components main), published by release CI with `vlr publish-deb`
 - **Source archive** of the prepared tree, attached to the GitHub release
 - **Homebrew**: formula template `packaging/homebrew/vl-release.rb`, published to `valkyrianlabs/homebrew-tap` as `Formula/vl-release.rb`
+- **Signed checksums**: `vlr sign` signs `SHA256SUMS` (minisign-ed25519) with the key in `RELEASE_SIGNING_KEY` (release CI's signing job only); `vlr github-release` refuses to publish unless the signature verifies with a trusted key (pinned: `8AFA8F425EA5D71E`). Never commit or log a private key; rotation: `vlr help signing`
 
 ## Before considering substantial work complete
 
