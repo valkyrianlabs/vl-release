@@ -282,6 +282,9 @@ jobs:
       run:
         shell: bash ./ci/run-ci bash -euo pipefail {0}
     needs: [build, github-release]
+    # Explicit: github-release needs sign, and a job whose ancestor was skipped (sign, without [signing]) is itself
+    # skipped unless it states its own condition.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.github-release.result == 'success' }}
     environment: Production
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -316,6 +319,10 @@ jobs:
       run:
         shell: bash ./ci/run-ci bash -euo pipefail {0}
     needs: [build, publish-apt, github-release, homebrew-tap]
+    # Explicit for the same reason as homebrew-tap: sign may be skipped upstream.
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' && needs.publish-apt.result == 'success'
+      && needs.github-release.result == 'success' && needs.homebrew-tap.result == 'success' }}
     permissions:
       contents: write
     steps:
