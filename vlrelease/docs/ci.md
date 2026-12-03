@@ -99,7 +99,10 @@ there; re-run the failed jobs after fixing the cause (a re-run signs byte-identi
 
 Where a needed job may be skipped (the signing job of a repository without `[signing]`), give the
 publishing job `if: ${{ !cancelled() && needs.sign.result != 'failure' && ... }}`; vl-release itself
-still refuses to publish an unsigned release of a repository that has `[signing]`.
+still refuses to publish an unsigned release of a repository that has `[signing]`. Every job
+after the publishing job (the Homebrew tap, `finalize`) needs an explicit condition too, e.g.
+`if: ${{ !cancelled() && needs.github-release.result == 'success' }}`: GitHub skips a job whose
+ancestor was skipped, at any depth, unless the job states its own `if`.
 
 The runner needs Python's `cryptography` package for `vlr sign`, `vlr verify-signature` and a signed
 `vlr github-release` (`python3-cryptography`, which the vl-release Debian package recommends;
