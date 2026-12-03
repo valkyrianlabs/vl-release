@@ -3,6 +3,7 @@
 #   vlr cut patch|minor|major --push      (locally) -> pushes vX.Y.Z -> this workflow
 #
 # build ─▶ homebrew-check ─▶ publish-apt ─▶ github-release ─▶ homebrew-tap ─▶ finalize
+#       └▶ sign (with [signing] in release.toml) ──────┘
 #
 # Every job checks out the release tag and runs vlr from that checkout (bin/ is first on PATH in
 # the CI container), so the tool always releases itself with its own code. Linux jobs run every
@@ -17,6 +18,9 @@
 #   secrets.HOMEBREW_TAP_TOKEN                   push access to valkyrianlabs/homebrew-tap
 #   vars.RELEASE_PUBLISH_MODE   (optional)       `nexus` (default here) or `disabled`
 #   vars.RELEASE_RUNNER         (optional)       JSON runner spec for publish-apt, e.g. '["self-hosted","Linux"]'
+#   environment `release`: secrets.RELEASE_SIGNING_KEY, secrets.RELEASE_SIGNING_KEY_PASSWORD
+#                                                the minisign release-signing key (`vlr help signing`); environment
+#                                                secrets, deployable from v* tags only. Used once release.toml has [signing].
 
 name: Release
 
@@ -62,6 +66,7 @@ jobs:
       tag: ${{ steps.state.outputs.tag }}
       debian_version: ${{ steps.state.outputs.debian_version }}
       publish: ${{ steps.mode.outputs.publish }}
+      signing: ${{ steps.state.outputs.signing }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -193,6 +198,44 @@ jobs:
             test "$(/usr/bin/vl-release --version)" = "vl-release $VERSION"
           '
 
+  # Signs SHA256SUMS with the release-signing key: the only job that can read it (secrets of the environment `release`,
+  # which accepts v* tags only), and it runs nothing but vlr. Skipped until release.toml has [signing].
+  sign:
+    name: Sign SHA256SUMS
+    runs-on: self-hosted
+    needs: build
+    if: needs.build.outputs.publish == 'true' && needs.build.outputs.signing == 'true'
+    environment: release
+    # Every run step executes in the disposable CI container (ci/Containerfile, rootless Podman).
+    defaults:
+      run:
+        shell: bash ./ci/run-ci bash -euo pipefail {0}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.RELEASE_REF }}
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: vl-release-${{ needs.build.outputs.version }}
+          path: release
+
+      # Signs only if SHA256SUMS matches the assets, and writes SHA256SUMS.minisig only after it verifies with a key
+      # pinned in release.toml. The key reaches this step alone. /usr/bin/python3: python3-cryptography is built for
+      # the system Python (the container's default python3 is 3.14).
+      - name: Sign SHA256SUMS
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          RELEASE_SIGNING_KEY_PASSWORD: ${{ secrets.RELEASE_SIGNING_KEY_PASSWORD }}
+        run: /usr/bin/python3 bin/vlr sign
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vl-release-${{ needs.build.outputs.version }}-signature
+          path: release/SHA256SUMS.minisig
+          if-no-files-found: error
+
   github-release:
     name: GitHub release
     runs-on: self-hosted
@@ -200,7 +243,9 @@ jobs:
     defaults:
       run:
         shell: bash ./ci/run-ci bash -euo pipefail {0}
-    needs: [build, publish-apt]
+    needs: [build, publish-apt, sign]
+    # sign is skipped without [signing]; vlr github-release itself refuses an unsigned release when it is configured.
+    if: ${{ !cancelled() && needs.publish-apt.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
     permissions:
       contents: write
     env:
@@ -216,10 +261,18 @@ jobs:
           name: vl-release-${{ needs.build.outputs.version }}
           path: release
 
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.build.outputs.signing == 'true'
+        with:
+          name: vl-release-${{ needs.build.outputs.version }}-signature
+          path: release
+
+      # With [signing], nothing is published unless SHA256SUMS.minisig verifies with a pinned key for this tag.
+      # /usr/bin/python3 carries python3-cryptography (see the sign job).
       - name: Create or update the release (title/body from the prepared notes; assets immutable)
         run: |
           vlr prepare
-          vlr github-release
+          /usr/bin/python3 bin/vlr github-release
 
   homebrew-tap:
     name: Homebrew tap
