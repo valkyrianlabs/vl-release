@@ -83,7 +83,9 @@ jobs:
         run: |
           ./ci/run-ci --image "$UBUNTU_IMAGE" --root bash -euo pipefail -c '
             apt-get update
-            apt-get install -y --no-install-recommends ./release/vl-release_*_all.deb dpkg-dev curl git
+            # python3-cryptography is a Recommends of the package, and this repository has [signing], which
+            # `vlr doctor --strict` then requires.
+            apt-get install -y --no-install-recommends ./release/vl-release_*_all.deb dpkg-dev curl git python3-cryptography
             git config --system --add safe.directory /workspace
             /usr/bin/vl-release --version
             /usr/bin/vlr doctor --strict
