@@ -1,3 +1,13 @@
+vl-release (0.8.1-1) unstable; urgency=medium
+
+  * Sign this project's own releases: [signing] with the release-signing key
+    8AFA8F425EA5D71E; the sign job runs on a GitHub-hosted runner.
+  * Release workflow: the Homebrew tap and finalize jobs state their own
+    conditions, so they run when the sign job is skipped. vlr help ci documents
+    this for other workflows.
+
+ -- Valkyrian Labs <maintainers@valkyrianlabs.com>  Thu, 03 Dec 2026 22:36:36 +0000
+
 vl-release (0.8.0-1) unstable; urgency=medium
 
   * Add signed release checksums: [signing] in release.toml, `vlr sign`,

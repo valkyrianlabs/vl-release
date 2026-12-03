@@ -1,5 +1,21 @@
 # vl-release release notes
 
+<!-- vl-release:entry version=0.8.1 -->
+## 0.8.1 — Signed vl-release releases
+
+_Released 2026-12-03_
+
+vl-release now signs its own releases: every release from this one on carries `SHA256SUMS.minisig`, made with the
+Valkyrian Labs release-signing key (key id `8AFA8F425EA5D71E`, also published at
+<https://keys.valkyrianlabs.com/minisign/8AFA8F425EA5D71E.pub>). The README's "Verify a release" has the key and the two commands.
+
+### Release CI
+
+- A job that runs after the publishing job (a Homebrew tap update, `finalize`) needs its own `if:` when the signing
+  job can be skipped. GitHub skips a job whose ancestor was skipped, at any depth, so without it those jobs never run
+  in a repository that has no `[signing]`. `vlr help ci` shows the condition.
+- The signing job of this repository runs on a GitHub-hosted runner, straight from the tag's checkout.
+
 <!-- vl-release:entry version=0.8.0 -->
 ## 0.8.0 — Signed release checksums
 
