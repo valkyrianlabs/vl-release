@@ -91,17 +91,32 @@ password are environment secrets no other job can read:
         with: { name: <build artifact>-signature, path: release/SHA256SUMS.minisig, if-no-files-found: error }
 ```
 
-The job that runs `vlr github-release` then `needs: sign`, downloads `<build artifact>-signature` into
-`release/` next to the build artifact, and runs `vlr github-release` unchanged: it verifies the
-signature against the pinned keys, for this project and tag, before it creates or changes anything,
-and uploads `SHA256SUMS.minisig` after `SHA256SUMS`. A missing or failing signature stops the release
-there; re-run the failed jobs after fixing the cause (a re-run signs byte-identical bytes).
+Every job that publishes (`vlr publish-deb`, `vlr publish-npm`, `vlr github-release`, or any other
+upload of release bytes) `needs: sign`, so that nothing is published before the signature exists. The
+job that runs `vlr github-release` also downloads `<build artifact>-signature` into `release/` next to
+the build artifact, and runs `vlr github-release` unchanged: it verifies the signature against the
+pinned keys, for this project and tag, before it creates or changes anything, and uploads
+`SHA256SUMS.minisig` after `SHA256SUMS`. A missing or failing signature stops the release there;
+re-run the failed jobs after fixing the cause (a re-run signs byte-identical bytes).
 
-Where a needed job may be skipped (the signing job of a repository without `[signing]`), give the
-publishing job `if: ${{ !cancelled() && needs.sign.result != 'failure' && ... }}`; vl-release itself
-still refuses to publish an unsigned release of a repository that has `[signing]`. Every job
-after the publishing job (the Homebrew tap, `finalize`) needs an explicit condition too, e.g.
-`if: ${{ !cancelled() && needs.github-release.result == 'success' }}`: GitHub skips a job whose
+`vlr github-release` refuses an unsigned release of a repository that has `[signing]`; `vlr
+publish-deb` and `vlr publish-npm` do not read the signature, so for them the job ordering is what
+keeps publication after it.
+
+The signing job is skipped in a repository without `[signing]`, and GitHub skips a job whose needed
+job was skipped unless the job states its own condition. Give each publishing job one that accepts a
+skipped signing job only without `[signing]`:
+
+```yaml
+    needs: [build, sign]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success'
+      && (needs.sign.result == 'success'
+          || (needs.sign.result == 'skipped' && needs.build.outputs.signing != 'true')) }}
+```
+
+Every job after the publishing jobs (the Homebrew tap, `finalize`) needs an explicit condition too,
+e.g. `if: ${{ !cancelled() && needs.github-release.result == 'success' }}`: GitHub skips a job whose
 ancestor was skipped, at any depth, unless the job states its own `if`.
 
 The runner needs Python's `cryptography` package for `vlr sign`, `vlr verify-signature` and a signed
@@ -155,7 +170,7 @@ CI-built bytes:
 
 ## Ordering
 
-`github-release` must run before `homebrew publish` (the formula's URL is a release asset, and
+With `[signing]`, `sign` runs before every publishing job (see above). `github-release` must run before `homebrew publish` (the formula's URL is a release asset, and
 `homebrew publish` downloads it to verify the sha256 before touching the tap). `finalize` runs
 last and needs `contents: write` on the repository (and permission to push to the release
 branch if it is protected).
