@@ -2,8 +2,11 @@
 #
 #   vlr cut patch|minor|major --push      (locally) -> pushes vX.Y.Z -> this workflow
 #
-# build ─▶ homebrew-check ─▶ publish-apt ─▶ github-release ─▶ homebrew-tap ─▶ finalize
-#       └▶ sign (with [signing] in release.toml) ──────┘
+# build ─┬▶ homebrew-check ─┬▶ publish-apt ─▶ github-release ─▶ homebrew-tap ─▶ finalize
+#        └▶ sign ───────────┘
+#
+# sign runs with [signing] in release.toml. Nothing is published before it succeeds: publish-apt and github-release
+# both need it, and go ahead without it only in a repository without [signing], where it is skipped.
 #
 # Every job checks out the release tag and runs vlr from that checkout (bin/ is first on PATH in
 # the CI container), so the tool always releases itself with its own code. Linux jobs run every
@@ -152,8 +155,13 @@ jobs:
   publish-apt:
     name: Publish to the ValkyrianLabs APT repository
     runs-on: ${{ fromJSON(vars.RELEASE_RUNNER || '"self-hosted"') }}
-    needs: [build, homebrew-check]
-    if: needs.build.outputs.publish == 'true'
+    needs: [build, homebrew-check, sign]
+    # Publishes only after the sign job succeeded; a skipped sign job is accepted only without [signing].
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.publish == 'true'
+      && needs.homebrew-check.result == 'success'
+      && (needs.sign.result == 'success'
+          || (needs.sign.result == 'skipped' && needs.build.outputs.signing != 'true')) }}
     environment: Production
     # Every run step executes in the disposable CI container (ci/Containerfile, rootless Podman).
     defaults:
